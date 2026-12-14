@@ -1,5 +1,5 @@
 task: waymo_full_exp
-source_path: ./data/waymo/training/002
+source_path: /home/wzc/nas/home/dataset/Waymo_processed/002
 exp_name: waymo_train_002
 
 data:
