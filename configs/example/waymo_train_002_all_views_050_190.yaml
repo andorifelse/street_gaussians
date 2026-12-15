@@ -1,0 +1,5 @@
+parent_cfg: configs/example/waymo_train_002_all_views.yaml
+exp_name: waymo_train_002_all_views_050_190
+
+data:
+  selected_frames: [50, 190]

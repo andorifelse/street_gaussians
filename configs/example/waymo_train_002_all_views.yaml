@@ -1,0 +1,15 @@
+parent_cfg: configs/example/waymo_train_002.yaml
+exp_name: waymo_train_002_all_views
+gpus: [-1]
+
+data:
+  selected_frames: [98, 198]
+  cameras: [0, 1, 2, 3, 4]
+
+optim:
+  # Indexed by Waymo camera ID.
+  lambda_sky_scale: [1, 1, 0, 1, 1]
+
+render:
+  # Side cameras have a shorter image height, so export each camera separately.
+  concat_cameras: []
