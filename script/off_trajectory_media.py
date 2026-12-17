@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 import cv2
 import imageio.v2 as imageio
@@ -108,6 +109,8 @@ def load_view(folder, name):
 
 def render_previews(output, d, build):
     folder = output / label(d)
+    manifest = json.loads((output / "frames.json").read_text())
+    baseline_dir = Path(manifest.get("model", BASELINE.parent.parent)) / "train/ours_50000"
     low = [np.inf, np.inf]
     high = [0., 0.]
     baseline = []
@@ -120,9 +123,11 @@ def render_previews(output, d, build):
             name = f"{frame:06d}"
             rgb, depth, opacity = load_view(folder, name)
             if d == 0:
-                original = cv2.imread(str(BASELINE / f"{name}_0_rgb.png"))
+                original = cv2.imread(str(baseline_dir / f"{name}_0_rgb.png"))
+                require(original is not None, baseline_dir / f"{name}_0_rgb.png")
                 diff = cv2.absdiff(original, rgb)
                 baseline.append(dict(frame=frame, max_abs_rgb_error=int(diff.max()),
+                                     mean_abs_rgb_error=float(diff.mean()),
                                      different_channel_values=int(np.count_nonzero(diff))))
                 require(not diff.any(), name)
             for i, a in enumerate((depth, opacity)):
@@ -143,8 +148,13 @@ def render_previews(output, d, build):
                     w.append_data(cv2.cvtColor(im, cv2.COLOR_BGR2RGB))
     if d == 0:
         dump(output / "zero_offset_verification.json", dict(
-            baseline=str(BASELINE), frames_compared=len(baseline), max_abs_rgb_error=0,
-            mean_abs_rgb_error=0, pixel_identical=True, per_frame=baseline))
+            baseline=str(baseline_dir), frames_compared=len(baseline),
+            max_abs_rgb_error=max(row["max_abs_rgb_error"] for row in baseline),
+            mean_abs_rgb_error=float(np.mean([
+                row["mean_abs_rgb_error"] for row in baseline
+            ])),
+            pixel_identical=all(row["max_abs_rgb_error"] == 0 for row in baseline),
+            per_frame=baseline))
     print(f"{folder.name} validated {len(FRAMES)} RGB/depth/opacity sets", flush=True)
     return dict(depth_range=[low[0], high[0]], opacity_range=[low[1], high[1]])
 

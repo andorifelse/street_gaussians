@@ -10,6 +10,9 @@ optim:
   # Indexed by Waymo camera ID.
   lambda_sky_scale: [1, 1, 0, 1, 1]
 
+# render:
+#   # Side cameras have a shorter image height, so export each camera separately.
+#   concat_cameras: []
+
 render:
-  # Side cameras have a shorter image height, so export each camera separately.
-  concat_cameras: []
+  concat_cameras: [1, 0, 2]

@@ -3,3 +3,6 @@ exp_name: waymo_train_002_all_views_050_190
 
 data:
   selected_frames: [50, 190]
+
+render:
+  concat_cameras: [1, 0, 2]

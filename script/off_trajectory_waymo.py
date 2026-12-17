@@ -61,12 +61,12 @@ def actors(model):
             (("rotation", model.obj_rots), ("translation", model.obj_trans))}
 
 
-def render(output):
+def render(output, config_path):
     import torch
     sys.path.insert(0, str(PROJECT))
     old_argv = sys.argv
     # lib.config parses arguments on import.
-    sys.argv = [old_argv[0], "--config", str(CONFIG), "mode", "evaluate", "loaded_iter", "50000"]
+    sys.argv = [old_argv[0], "--config", str(config_path), "mode", "evaluate", "loaded_iter", "50000"]
     try:
         from lib.config import cfg
     finally:
@@ -78,18 +78,25 @@ def render(output):
     from lib.utils.general_utils import safe_state
     from lib.utils.waymo_utils import load_camera_info
 
-    if (Path(cfg.model_path) != MODEL or Path(cfg.source_path) != DATASET
-            or cfg.data.cameras != [0, 1, 2] or cfg.data.selected_frames != [98, 198]):
+    model_path = Path(cfg.model_path).resolve()
+    source_path = Path(cfg.source_path).resolve()
+    if (source_path != DATASET or cfg.data.selected_frames != [98, 198]
+            or 0 not in cfg.data.cameras):
         raise ValueError("Expected the trained Waymo 002 configuration")
+    checkpoint = Path(cfg.trained_model_dir) / "iteration_50000.pth"
+    colmap_points = model_path / "colmap/triangulated/sparse/model/points3D.bin"
+    for path in (checkpoint, colmap_points):
+        if not path.is_file() or path.stat().st_size == 0:
+            raise FileNotFoundError(f"Expected an existing trained model artifact: {path}")
     safe_state(False)
     torch.set_num_threads(4)
     timestamps = json.loads((DATASET / "timestamps.json").read_text())
-    _, mounts, _, poses = load_camera_info(str(DATASET))
+    _, mounts, _, poses = load_camera_info(str(source_path))
     mount = mounts[0]
     if mount[1, 0] > -0.99 or mount[0, 2] < 0.99:
         raise ValueError("Expected FRONT optical right = ego -Y, forward = ego +X")
     with torch.no_grad(), ThreadPoolExecutor(max_workers=4) as pool:
-        # Keep the original three-camera metadata, time origin and optimized tracks.
+        # Keep this experiment's full camera metadata, time origin and optimized tracks.
         dataset = Dataset()
         model = StreetGaussianModel(dataset.scene_info.metadata)
         scene = Scene(gaussians=model, dataset=dataset)
@@ -123,7 +130,7 @@ def render(output):
                 # Match torchvision.utils.save_image's round-to-nearest convention.
                 rgb = result["rgb"].mul(255).add_(0.5).clamp_(0, 255).byte().permute(1, 2, 0).cpu().numpy()
                 if d == 0:
-                    baseline = cv2.imread(str(BASELINE / f"{name}_0_rgb.png"))
+                    baseline = cv2.imread(str(model_path / "train/ours_50000" / f"{name}_0_rgb.png"))
                     if baseline is None or not np.array_equal(baseline, rgb[:, :, ::-1]):
                         raise ValueError(f"RGB differs from archived render at {frame}")
                 depth = result["depth"][0].cpu().numpy()
@@ -139,6 +146,8 @@ def render(output):
                     original_ego_to_world=ego.tolist(), ego_to_world=observer.tolist(),
                     camera_to_world=c2w.tolist(), world_to_camera=np.linalg.inv(c2w).tolist(),
                     renderer_center=cam.camera_center.cpu().tolist(), actors=actor_ids))
+                records[d][-1]["visible_gaussians"] = int(result["visibility_filter"].sum().item())
+                records[d][-1]["mean_opacity"] = float(result["acc"].mean().item())
             if frame == FRAMES[0]:
                 print("First frame passed original RGB, depth, opacity, actors and all offsets", flush=True)
         for future in pending:
@@ -146,7 +155,8 @@ def render(output):
         for d in OFFSETS:
             dump(output / label(d) / "cameras.json", records[d])
         dump(output / "frames.json", dict(
-            dataset=str(DATASET), config=str(CONFIG), checkpoint=str(MODEL / "trained_model/iteration_50000.pth"),
+            dataset=str(source_path), config=str(config_path), model=str(model_path),
+            checkpoint=str(checkpoint),
             iteration=scene.loaded_iter, frames=FRAMES, camera="FRONT", offsets_m=OFFSETS,
             positive_direction="ego +Y left", zero_exact_float_channels=["rgb", "depth", "acc"],
             actor_world_transforms_equal=True, torch_version=str(torch.__version__),
@@ -156,6 +166,7 @@ def render(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=PROJECT / "output/off_trajectory_002")
+    parser.add_argument("--config", type=Path, default=CONFIG)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--render-only", action="store_true")
     mode.add_argument("--media-only", action="store_true")
@@ -165,7 +176,7 @@ def main():
     os.chdir(PROJECT)
     cv2.setNumThreads(1)
     if not (args.media_only or args.verify_only):
-        render(output)
+        render(output, args.config.resolve())
     if not args.render_only:
         from off_trajectory_media import process
         process(output, build=not args.verify_only)

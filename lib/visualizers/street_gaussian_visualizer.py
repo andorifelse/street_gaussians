@@ -147,7 +147,11 @@ class StreetGaussianVisualizer():
             imageio.mimwrite(os.path.join(self.result_dir, f'{name}.mp4'), frames, fps=cfg.render.fps)
         else:
             concat_cameras = cfg.render.get('concat_cameras', [])
-            if len(concat_cameras) == len(unqiue_cams):
+            if concat_cameras:
+                missing_cameras = set(concat_cameras) - set(unqiue_cams)
+                if missing_cameras:
+                    raise ValueError(f'concat_cameras contains cameras not rendered: {sorted(missing_cameras)}')
+
                 frames_cam_all = []
                 for cam in concat_cameras:
                     frames_cam = [frame for frame, c in zip(frames, self.cams) if c == cam]
@@ -156,13 +160,17 @@ class StreetGaussianVisualizer():
                 frames_cam_len = [len(frames_cam) for frames_cam in frames_cam_all]
                 assert len(list(set(frames_cam_len))) == 1, 'all cameras should have same number of frames'
                 num_frames = frames_cam_len[0]
-
                 
                 frames_concat_all = []
                 for i in range(num_frames):
                     frames_concat = []
                     for j in range(len(concat_cameras)):
                         frames_concat.append(frames_cam_all[j][i])
+                    frame_shapes = {frame.shape for frame in frames_concat}
+                    if len(frame_shapes) != 1:
+                        raise ValueError(
+                            f'Cannot concatenate cameras with different frame shapes: {frame_shapes}'
+                        )
                     frames_concat = np.concatenate(frames_concat, axis=1)
                     frames_concat_all.append(frames_concat)
                 
@@ -170,6 +178,15 @@ class StreetGaussianVisualizer():
                     frames_concat_all = [visualize_func(frame) for frame in frames_concat_all]    
         
                 imageio.mimwrite(os.path.join(self.result_dir, f'{name}.mp4'), frames_concat_all, fps=cfg.render.fps)
+
+                # Older renders in this directory may contain separate videos for
+                # every camera. Keep those outputs available outside the main result.
+                per_camera_dir = os.path.join(self.result_dir, 'per_camera')
+                for cam in unqiue_cams:
+                    path = os.path.join(self.result_dir, f'{name}_{cam}.mp4')
+                    if os.path.exists(path):
+                        os.makedirs(per_camera_dir, exist_ok=True)
+                        os.replace(path, os.path.join(per_camera_dir, f'{name}_{cam}.mp4'))
             
             else:
                 for cam in unqiue_cams:
