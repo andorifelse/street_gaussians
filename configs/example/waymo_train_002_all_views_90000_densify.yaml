@@ -1,0 +1,5 @@
+parent_cfg: configs/example/waymo_train_002_all_views_90000.yaml
+exp_name: waymo_train_002_all_views_90000_densify
+
+optim:
+  densify_until_iter: 42500

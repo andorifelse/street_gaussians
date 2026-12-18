@@ -1,0 +1,13 @@
+parent_cfg: configs/example/waymo_train_002_all_views.yaml
+exp_name: waymo_train_002_all_views_90000
+
+train:
+  iterations: 90000
+  test_iterations: [7000, 30000, 50000, 70000, 90000]
+  save_iterations: [90000]
+  checkpoint_iterations: [25000, 50000, 70000, 90000]
+
+optim:
+  sky_cube_map_max_steps: 50000
+  obj_reg_from_iter: 25000
+  opacity_reset_until_iter: 25000

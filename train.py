@@ -25,6 +25,8 @@ def training():
     training_args = cfg.train
     optim_args = cfg.optim
     data_args = cfg.data
+    obj_reg_from_iter = optim_args.get('obj_reg_from_iter', optim_args.densify_until_iter)
+    opacity_reset_until_iter = optim_args.get('opacity_reset_until_iter', optim_args.densify_until_iter)
 
     start_iter = 0
     tb_writer = prepare_output_and_logger()
@@ -39,12 +41,14 @@ def training():
         else:
             loaded_iter = cfg.loaded_iter
         ckpt_path = os.path.join(cfg.trained_model_dir, f'iteration_{loaded_iter}.pth')
-        state_dict = torch.load(ckpt_path)
-        start_iter = state_dict['iter']
+        state_dict = torch.load(ckpt_path, map_location='cuda', weights_only=False)
         print(f'Loading model from {ckpt_path}')
         gaussians.load_state_dict(state_dict)
-    except:
-        pass
+        start_iter = state_dict['iter']
+        del state_dict
+    except Exception:
+        if cfg.loaded_iter != -1:
+            raise
 
     print(f'Starting from {start_iter}')
     save_cfg(cfg, cfg.model_path, epoch=start_iter)
@@ -61,6 +65,11 @@ def training():
     start_iter += 1
 
     viewpoint_stack = None
+    # Older checkpoints do not store the camera stack or Python RNG state.
+    for _ in range(start_iter - 1):
+        if not viewpoint_stack:
+            viewpoint_stack = scene.getTrainCameras().copy()
+        viewpoint_stack.pop(randint(0, len(viewpoint_stack) - 1))
     for iteration in range(start_iter, training_args.iterations + 1):
     
         iter_start.record()
@@ -111,7 +120,7 @@ def training():
             scalar_dict['sky_loss'] = sky_loss.item()
             loss += optim_args.lambda_sky * sky_loss
         
-        if optim_args.lambda_reg > 0 and gaussians.include_obj and iteration >= optim_args.densify_until_iter:
+        if optim_args.lambda_reg > 0 and gaussians.include_obj and iteration >= obj_reg_from_iter:
             render_pkg_obj = gaussians_renderer.render_object(viewpoint_cam, gaussians, parse_camera_again=False)
             image_obj, acc_obj = render_pkg_obj["rgb"], render_pkg_obj['acc']
             acc_obj = torch.clamp(acc_obj, min=1e-6, max=1.-1e-6)
@@ -203,7 +212,7 @@ def training():
                         tensor_dict.update(tensors)
                         
             # Reset opacity
-            if iteration < optim_args.densify_until_iter:
+            if iteration < min(optim_args.densify_until_iter, opacity_reset_until_iter):
                 if iteration % optim_args.opacity_reset_interval == 0:
                     gaussians.reset_opacity()
                 if data_args.white_background and iteration == optim_args.densify_from_iter:
@@ -220,7 +229,8 @@ def training():
                 state_dict = gaussians.save_state_dict(is_final=(iteration == training_args.iterations))
                 state_dict['iter'] = iteration
                 ckpt_path = os.path.join(cfg.trained_model_dir, f'iteration_{iteration}.pth')
-                torch.save(state_dict, ckpt_path)
+                torch.save(state_dict, ckpt_path + '.tmp')
+                os.replace(ckpt_path + '.tmp', ckpt_path)
 
 
 
